@@ -24,6 +24,7 @@ Split.Cov=function(df,column,vars){
   }
   p=dim(group_data[[1]])[2]
   Single_Spool=matrix(0,ncol=p,nrow=p)
+
   n=0
   for (j in 1:g){
     Single_Spool=Single_Spool+(ns[[j]]-1)*group_cov[[j]]
@@ -286,7 +287,7 @@ sink()
 #Two Way CI's (Bonferroni and Unadjusted) for main effects of each pair of categorical variables.
 p=length(NumVars)
 alpha=0.05
-sink('TwoWayCI.txt',split=TRUE)
+sink('TwoWayCI1124.txt',split=TRUE)
 for (w in 1:2){
   if (w==1){cat('BONFERRONI CI\'S\n\n')}
   if (w==2){cat('UNADJUSTED CI\'S\n\n')}
@@ -307,7 +308,7 @@ for (w in 1:2){
       g=length(Alev)
       b=length(Blev)
       ncell=length(X)
-      if(ncell!=g*b){cat('Skipping',A,'and',B,': at least one cell is empty\n\n\n'); next}
+      #if(ncell!=g*b){cat('Skipping',A,'and',B,': at least one cell is empty\n\n\n'); next}
       df=n-ncell
       m=p*(g*(g-1)/2+b*(b-1)/2)   #All pairwise comparisons for both factors.
       if (w==1){tcrit=qt(1-alpha/(2*m),df)}
@@ -322,19 +323,21 @@ for (w in 1:2){
       MA=matrix(0,nrow=g,ncol=p)
       VA=rep(0,g)
       for (j in 1:g){
-        for (k in 1:b){
-          nm=paste(Alev[j],Blev[k],sep='|')
-          MA[j,]=MA[j,]+xmean[[nm]]/b
-          VA[j]=VA[j]+(1/Nvec[[nm]])/b^2
+        nms=paste(Alev[j],Blev,sep='|')
+        nms=nms[nms %in% names(xmean)]
+        for (nm in nms){
+          MA[j,]=MA[j,]+xmean[[nm]]/length(nms)
+          VA[j]=VA[j]+(1/Nvec[[nm]])/length(nms)^2
         }
       }
       MB=matrix(0,nrow=b,ncol=p)
       VB=rep(0,b)
       for (k in 1:b){
-        for (j in 1:g){
-          nm=paste(Alev[j],Blev[k],sep='|')
-          MB[k,]=MB[k,]+xmean[[nm]]/g
-          VB[k]=VB[k]+(1/Nvec[[nm]])/g^2
+        nms=paste(Alev,Blev[k],sep='|')
+        nms=nms[nms %in% names(xmean)]
+        for (nm in nms){
+          MB[k,]=MB[k,]+xmean[[nm]]/length(nms)
+          VB[k]=VB[k]+(1/Nvec[[nm]])/length(nms)^2
         }
       }
       #CI's for differences between levels of A.
@@ -375,6 +378,7 @@ for (w in 1:2){
   }
 }
 sink()
+
 
 
 #Boxplots for MANOVA for a visual. 

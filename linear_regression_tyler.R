@@ -2,6 +2,7 @@ setwd(r"(C:\Users\tjgfx9\OneDrive - University of Missouri\Masters\Stat6545-proj
 credit_data <- read.csv("synthetic_credit_card_customer_behavior_dataset.csv")
 attach(credit_data)
 library(car)
+library(mvnormtest)
 #Set up dummies for categorical variables
 Occn=model.matrix(~Occupation-1)[,-1]
 Ctype=model.matrix(~Card_Type-1)[,-1]
@@ -11,12 +12,60 @@ GMat=model.matrix(~Gender-1)[,-1]
 #Reset the output directory to prevent clogging up the GitHub repository with large output files.
 setwd(r"(C:\Users\tjgfx9\OneDrive - University of Missouri\Masters\Stat 6545\Project\Results)")
 
+normality_check <- function(fit, label, nsub = 5000, seed = 6545) {
+  R <- as.matrix(residuals(fit))          # n x m residual matrix
+  n <- nrow(R); m <- ncol(R)
+ 
+  cat("*******************************\n")
+  cat("Normality checks:", label, "\n")
+ 
+  # ---- Univariate Shapiro-Wilk on each response's residuals ----
+  set.seed(seed)
+  idx <- sample(n, nsub)
+  cat("Univariate Shapiro-Wilk (random subsample of", nsub, "of", n, "residuals)\n")
+  for (j in 1:m) {
+    sw <- shapiro.test(R[idx, j])
+    cat(sprintf("  %-25s W = %.5f   p = %.3g\n",
+                colnames(R)[j], sw$statistic, sw$p.value))
+  }
+ 
+  # ---- Multivariate Shapiro-Wilk (needs variables in rows) ----
+  mw <- mshapiro.test(t(R[idx, ]))
+  cat(sprintf("Multivariate Shapiro-Wilk (same subsample): W = %.5f   p = %.3g\n",
+              mw$statistic, mw$p.value))
+  cat("*******************************\n\n")
+ 
+  # ---- QQ plots of residuals, one panel per response ----
+  png(paste0("QQ_", label, ".png"), width = 1800, height = 1400, res = 150)
+  par(mfrow = n2mfrow(m))
+  for (j in 1:m) {
+    qqnorm(R[, j], main = colnames(R)[j], pch = ".", cex = 3)
+    qqline(R[, j], col = "red", lwd = 2)
+  }
+  dev.off()
+ 
+  # ---- Chi-square QQ plot of squared Mahalanobis distances ----
+  # (checks joint normality, which the F-based intervals rely on)
+  d2 <- sort(mahalanobis(R, colMeans(R), cov(R)))
+  q  <- qchisq(ppoints(n), df = m)
+  png(paste0("ChiSqQQ_", label, ".png"), width = 1000, height = 1000, res = 150)
+  plot(q, d2, pch = ".", cex = 3,
+       xlab = paste0("Chi-square quantiles (df = ", m, ")"),
+       ylab = "Squared Mahalanobis distance",
+       main = paste("Multivariate normality:", label))
+  abline(0, 1, col = "red", lwd = 2)
+  dev.off()
+ 
+  invisible(NULL)
+}
+
 sink('LinearRegressionResults1.txt',split=TRUE)
 X1=cbind(Credit_Score,Occn,Annual_Income,Age)
 Y1=cbind(Credit_Limit,Monthly_Spending)
 dat=data.frame(Y1,X1)
 Y1Full=lm(cbind(Credit_Limit,Monthly_Spending)~.-Credit_Limit-Monthly_Spending,data=dat)
 summary(Y1Full)
+normality_check(Y1Full, "Model1_Raw")
 Z01=dat[1,]
 pred1=predict(Y1Full,Z01)
 E=t(Y1Full$residuals)%*%Y1Full$residuals
@@ -59,6 +108,7 @@ colnames(Y1Trans)=colnames(Y1)
 datT=data.frame(Y1Trans,X1)
 Y1TransFull=lm(cbind(Credit_Limit,Monthly_Spending)~.-Credit_Limit-Monthly_Spending,data=datT)
 summary(Y1TransFull)
+normality_check(Y1TransFull, "Model1_BoxCox")
 cat('*******************************','\n\n\n')
 Z01=datT[1,]
 pred1=predict(Y1TransFull,Z01)
@@ -108,6 +158,7 @@ Y2Full=lm(cbind(Online_Shopping_Spending,Grocery_Spending,Fuel_Spending,
   -Travel_Spending-Entertainment_Spending-Utility_Bill_Spending,data=dat2
 )
 summary(Y2Full)
+normality_check(Y2Full, "Model2_Raw")
 cat('*******************************','\n\n\n')
 Z01=dat2[1,]
 pred1=predict(Y2Full,Z01)
@@ -154,6 +205,7 @@ Y2TransFull=lm(cbind(Online_Shopping_Spending,Grocery_Spending,Fuel_Spending,
   -Travel_Spending-Entertainment_Spending-Utility_Bill_Spending,data=datT2
 )
 summary(Y2TransFull)
+normality_check(Y2TransFull, "Model2_BoxCox")
 cat('*******************************','\n\n\n')
 Z01=datT2[1,]
 pred1=predict(Y2TransFull,Z01)
@@ -191,14 +243,3 @@ sink()
 
 
 detach(credit_data)
-
-
-
-
-
-
-
-
-
-
-
