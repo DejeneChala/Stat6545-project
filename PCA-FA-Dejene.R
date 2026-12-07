@@ -12,10 +12,11 @@
 
 
 set.seed(123)
+setwd("C:/Users/ddcdq7/OneDrive - University of Missouri/Fall2026/MVA/Project")
 DATA_FILE <- "synthetic_credit_card_customer_behavior_dataset.csv"
 OUT <- "C:/Users/ddcdq7/OneDrive - University of Missouri/Fall2026/MVA/Project/Proj-results-dejene"
 dir.create(OUT, showWarnings=FALSE, recursive=TRUE)
-NUM <- file.path(OUT, "Dejene-Results")
+NUM <- file.path(OUT, "Dejene-Results-Reduced")
 dir.create(NUM, showWarnings=FALSE, recursive=TRUE)
 if (!requireNamespace("writexl", quietly = TRUE)) {
   stop("Install the Excel package first: install.packages('writexl')")
@@ -43,17 +44,18 @@ if ("Average_Transaction_Value" %in% names(customer_data) &&
 # mining important variables of analyses as the original data contains huge number of parameters
 # our goal is to focus on monetary variables
 
-analysis_variables <- c("Annual_Income","Credit_Limit","Monthly_Spending",
-  "Avg_Transaction_Value","Online_Shopping_Spending","Grocery_Spending",
-  "Fuel_Spending","Dining_Spending","Travel_Spending",
-  "Entertainment_Spending","Utility_Bill_Spending",
-  "Outstanding_Balance","Payment_Amount","Payment_Ratio",
-  "Credit_Utilization","Cash_Advance_Amount","Credit_Score")
-monetary <- c("Annual_Income","Credit_Limit","Monthly_Spending",
-  "Avg_Transaction_Value","Online_Shopping_Spending","Grocery_Spending",
-  "Fuel_Spending","Dining_Spending","Travel_Spending",
-  "Entertainment_Spending","Utility_Bill_Spending",
-  "Outstanding_Balance","Payment_Amount","Cash_Advance_Amount")
+# MODIFIED: Exclude monthly spending and outstanding balance from all analyses.
+analysis_variables <- c("Annual_Income","Credit_Limit",
+                        "Avg_Transaction_Value","Online_Shopping_Spending","Grocery_Spending",
+                        "Fuel_Spending","Dining_Spending","Travel_Spending",
+                        "Entertainment_Spending","Utility_Bill_Spending",
+                        "Payment_Amount","Payment_Ratio",
+                        "Credit_Utilization","Cash_Advance_Amount","Credit_Score")
+monetary <- c("Annual_Income","Credit_Limit",
+              "Avg_Transaction_Value","Online_Shopping_Spending","Grocery_Spending",
+              "Fuel_Spending","Dining_Spending","Travel_Spending",
+              "Entertainment_Spending","Utility_Bill_Spending",
+              "Payment_Amount","Cash_Advance_Amount")
 
 # 
 # Our data has been found not to have missing value but to be safe
@@ -90,7 +92,7 @@ for (variable in monetary) {
   if (any(values == 0) || min(values) == max(values)) {
     transformations$Method[index] <- if (any(values == 0)) "Original (contains zero)" else "Original (constant)"
     next  }
-
+  
   log_values <- log(values)
   # Centering the logs incorporates the Jacobian in the profile likelihood.
   centered_logs <- log_values - mean(log_values)
@@ -119,8 +121,8 @@ Z <- scale(transformed_data)
 n <- nrow(Z); p <- ncol(Z)
 save_result_table(data.frame(Original_Row=row_id),file.path(NUM,"CSV","Included_Rows.csv"),row.names=FALSE)
 save_result_table(data.frame(Variable=retained_variables,Original_Mean=colMeans(original_data),
-  Transformed_Mean=colMeans(transformed_data),Transformed_SD=apply(transformed_data,2,sd)),
-  file.path(NUM,"CSV","Scaling_Parameters.csv"),row.names=FALSE)
+                             Transformed_Mean=colMeans(transformed_data),Transformed_SD=apply(transformed_data,2,sd)),
+                  file.path(NUM,"CSV","Scaling_Parameters.csv"),row.names=FALSE)
 
 plot_both <- function(name,fun,w=9,h=7) {
   pdf(file.path(NUM,"PDF",paste0(name,".pdf")),width=w,height=h,useDingbats=FALSE)
@@ -154,8 +156,8 @@ pca_original_cov <- prcomp(original_data,center=TRUE,scale.=FALSE) # Compare wit
 summary_pca <- function(f) {
   eig <- f$sdev^2
   data.frame(Component=paste0("PC",seq_along(eig)),Eigenvalue=eig,
-   Variance_Percent=100*eig/sum(eig),
-   Cumulative_Percent=100*cumsum(eig)/sum(eig))
+             Variance_Percent=100*eig/sum(eig),
+             Cumulative_Percent=100*cumsum(eig)/sum(eig))
 }
 vc <- summary_pca(pca_corr)
 write_table(vc,"Variance_Explained")
@@ -170,9 +172,31 @@ save_result_table(cor_pc,file.path(NUM,"CSV","Variable_PC_Correlations.csv"))
 save_result_table(100*V^2,file.path(NUM,"CSV","Variable_Contributions_Percent.csv"))
 write_table(data.frame(Original_Row=row_id,pca_corr$x),"PCA_Scores")
 write_table(data.frame(N=n,Variables=p,Retained_80pct=k,
-  Retained_Kaiser=sum(vc$Eigenvalue>1),
-  Cumulative_Variance_Percent=vc$Cumulative_Percent[k]),"PCA_Retention")
+                       Retained_Kaiser=sum(vc$Eigenvalue>1),
+                       Cumulative_Variance_Percent=vc$Cumulative_Percent[k]),"PCA_Retention")
 saveRDS(pca_corr,file.path(NUM,"Models","PCA_Model.rds"))
+
+# ======================================================================
+# ADDED: Generalized-variance-based PCA effect sizes
+# ======================================================================
+# 1. Generalized variance effect sizes
+R <- cor(Z)
+eigenvalues <- pca_corr$sdev^2
+stopifnot(all(is.finite(eigenvalues)), all(eigenvalues > 0))
+log_GV <- sum(log(eigenvalues))
+GV <- exp(log_GV)
+GV_effect_size <- -expm1(log_GV)
+GV_effect_size_adjusted <- -expm1(log_GV / p)
+PCA_Effect_Size <- data.frame(
+  N=n, Variables=p, Generalized_Variance=GV,
+  Effect_Size=GV_effect_size,
+  Adjusted_Effect_Size=GV_effect_size_adjusted,
+  Retained_Components=k,
+  Variance_Explained_Percent=vc$Cumulative_Percent[k])
+print(PCA_Effect_Size, row.names=FALSE)
+write_table(PCA_Effect_Size, "PCA_Generalized_Variance_Effect_Size")
+# END ADDED
+
 
 v_cov <- summary_pca(pca_cov)
 v_raw <- summary_pca(pca_original_cov)
@@ -248,7 +272,7 @@ paired("PCA_06_Scores_Comparison", "PCA | PC1 versus PC2 scores (same sampled ro
 paired("PCA_07_Original_Transformed_Covariance", "PCA | Covariance PCA on original and transformed data",
        function() cumulative_panel(v_cov,"(a) Transformed covariance PCA",k_cov),
        function() cumulative_panel(v_raw,"(b) Original covariance PCA",
-                                    which(v_raw$Cumulative_Percent>=80)[1]))
+                                   which(v_raw$Cumulative_Percent>=80)[1]))
 
 # Exploratory factor analysis
 # The actual work start here
@@ -258,22 +282,22 @@ R <- cor(Z)
 KMO <- psych::KMO(R)
 bart <- psych::cortest.bartlett(R,n=n)
 write_table(data.frame(KMO=KMO$MSA,Bartlett_Chi_Square=bart$chisq,
-  df=bart$df,p_value=bart$p.value),"Factorability")
+                       df=bart$df,p_value=bart$p.value),"Factorability")
 write_table(data.frame(Variable=names(KMO$MSAi),MSA=as.numeric(KMO$MSAi)),
-  "Variable_MSA")
+            "Variable_MSA")
 candidates <- seq_len(min(6L,p-1L))
 candidates <- candidates[((p-candidates)^2-p-candidates)/2>0]
 models <- list()
 cmp <- list()
 for(m in candidates){
   f <- tryCatch(suppressWarnings(psych::fa(R,nfactors=m,n.obs=n,
-    fm="ml",rotate="none")),error=function(e) NULL)
+                                           fm="ml",rotate="none")),error=function(e) NULL)
   if(is.null(f)) next
   ok <- all(is.finite(f$uniquenesses)) && all(f$uniquenesses>0) &&
     all(f$uniquenesses<=1)
   models[[as.character(m)]] <- f
   cmp[[length(cmp)+1]] <- data.frame(Factors=m,df=f$dof,
-   Chi_square=f$STATISTIC,p_value=f$PVAL,BIC=f$BIC,Admissible=ok)
+                                     Chi_square=f$STATISTIC,p_value=f$PVAL,BIC=f$BIC,Admissible=ok)
 }
 if(!length(cmp)) stop("None of the factor models could be fitted.")
 cmp <- do.call(rbind,cmp)
@@ -286,24 +310,54 @@ L <- unclass(fit$loadings)
 colnames(L) <- paste0("ML",seq_len(ncol(L)))
 save_result_table(L,file.path(NUM,"CSV","Varimax_Factor_Loadings.csv"))
 write_table(data.frame(Variable=rownames(L),Communality=fit$communality,
-  Uniqueness=fit$uniquenesses),"Communalities_Uniquenesses")
+                       Uniqueness=fit$uniquenesses),"Communalities_Uniquenesses")
 reproduced <- L%*%t(L)+diag(fit$uniquenesses)
 res <- R-reproduced
 save_result_table(res,file.path(NUM,"CSV","Residual_Correlations.csv"))
 off <- res[lower.tri(res)]
 metrics <- data.frame(Factors=best,Chi_square=fit$STATISTIC,df=fit$dof,
-  p_value=fit$PVAL,BIC=fit$BIC,RMSR=sqrt(mean(off^2)),
-  TLI=if(length(fit$TLI)) fit$TLI else NA_real_,
-  RMSEA=if(length(fit$RMSEA)) fit$RMSEA[1] else NA_real_,
-  RMSEA_Lower=if(length(fit$RMSEA)>1) fit$RMSEA[2] else NA_real_,
-  RMSEA_Upper=if(length(fit$RMSEA)>2) fit$RMSEA[3] else NA_real_,
-  Max_Absolute_Residual=max(abs(off)),
-  Residual_Fraction_Above_005=mean(abs(off)>.05),
-  Near_Boundary_Uniquenesses=sum(fit$uniquenesses<.05))
+                      p_value=fit$PVAL,BIC=fit$BIC,RMSR=sqrt(mean(off^2)),
+                      TLI=if(length(fit$TLI)) fit$TLI else NA_real_,
+                      RMSEA=if(length(fit$RMSEA)) fit$RMSEA[1] else NA_real_,
+                      RMSEA_Lower=if(length(fit$RMSEA)>1) fit$RMSEA[2] else NA_real_,
+                      RMSEA_Upper=if(length(fit$RMSEA)>2) fit$RMSEA[3] else NA_real_,
+                      Max_Absolute_Residual=max(abs(off)),
+                      Residual_Fraction_Above_005=mean(abs(off)>.05),
+                      Near_Boundary_Uniquenesses=sum(fit$uniquenesses<.05))
 write_table(metrics,"FA_Fit_Statistics")
 if(!is.null(fit$Vaccounted)) save_result_table(fit$Vaccounted,
-  file.path(NUM,"CSV","Factor_Variance_Accounting.csv"))
+                                               file.path(NUM,"CSV","Factor_Variance_Accounting.csv"))
 saveRDS(fit,file.path(NUM,"Models","Factor_Model.rds"))
+
+# ======================================================================
+# ADDED: KMO, Bartlett sphericity and near-zero EFA uniquenesses
+# ======================================================================
+# 2. KMO, Bartlett and EFA uniquenesses
+KMO <- psych::KMO(R)
+bart <- psych::cortest.bartlett(R, n=n)
+threshold <- 0.05
+uniqueness <- fit$uniquenesses
+near_zero <- sum(uniqueness >= 0 & uniqueness < threshold)
+negative_uniqueness <- sum(uniqueness < 0)
+FA_Diagnostics <- data.frame(
+  N=n, Variables=p, Factors=best, KMO=KMO$MSA,
+  Bartlett_Chi_Square=bart$chisq, Bartlett_df=bart$df,
+  Bartlett_p_value=bart$p.value,
+  Near_Zero_Uniquenesses=near_zero,
+  Negative_Uniquenesses=negative_uniqueness,
+  Minimum_Uniqueness=min(uniqueness),
+  Uniqueness_Threshold=threshold)
+Uniqueness_Diagnostics <- data.frame(
+  Variable=rownames(L), Communality=1-as.numeric(uniqueness),
+  Uniqueness=as.numeric(uniqueness),
+  Near_Zero=uniqueness >= 0 & uniqueness < threshold,
+  Negative=uniqueness < 0)
+print(FA_Diagnostics, row.names=FALSE)
+print(Uniqueness_Diagnostics, row.names=FALSE)
+write_table(FA_Diagnostics, "FA_Diagnostics")
+write_table(Uniqueness_Diagnostics, "FA_Uniqueness_Diagnostics")
+# END ADDED
+
 
 paired("FA_01_Factor_Selection", "FA | Factor selection and sampling adequacy",
        function() {
@@ -351,11 +405,181 @@ paired("FA_04_Residual_Diagnostics", "FA | Residual correlations and magnitude",
          abline(v=.05,col="red",lty=2)
        },w=20,h=10)
 
+# ======================================================================
+# ADDED: Confirmatory factor analysis, CFA plots and combined numerical results
+# ======================================================================
+# Install once if needed: install.packages("lavaan")
+# The proposed measurement structure comes from EFA on the same data.
+# CFA failure will not prevent saving the original PCA/EFA results.
+base_values <- c(
+  Sample_Size=n, Number_of_Variables=p,
+  Retained_Principal_Components=k,
+  PCA_Cumulative_Variance_Percent=vc$Cumulative_Percent[k],
+  Generalized_Variance=GV,
+  Generalized_Variance_Effect_Size=GV_effect_size,
+  Adjusted_Generalized_Variance_Effect_Size=GV_effect_size_adjusted,
+  KMO_Overall=KMO$MSA, Bartlett_Chi_Square=bart$chisq,
+  Bartlett_df=bart$df, Bartlett_p_value=bart$p.value,
+  Number_of_Factors=best, EFA_Near_Zero_Uniquenesses=near_zero,
+  EFA_Negative_Uniquenesses=negative_uniqueness)
+Final_Summary <- data.frame(Measure=names(base_values), Value=as.numeric(base_values))
+write_table(Final_Summary, "Final_PCA_EFA_CFA_Summary")
+CFA_status <- "Not fitted"
+run_CFA <- function() {
+  if (!requireNamespace("lavaan", quietly=TRUE))
+    stop("Install lavaan first: install.packages('lavaan')")
+  # 3. CFA measurement model
+  factor_assignment <- apply(abs(L), 1, which.max)
+  # This is an EFA-informed assessment on the same sample, not independent validation.
+  CFA_structure <- data.frame(
+    Variable=rownames(L), Factor=paste0("F", factor_assignment),
+    Loading=L[cbind(seq_len(nrow(L)), factor_assignment)])
+  print(CFA_structure, row.names=FALSE)
+  write_table(CFA_structure, "CFA_Factor_Structure")
+  factor_groups <- split(CFA_structure$Variable, CFA_structure$Factor)
+  if (length(factor_groups) != best || any(lengths(factor_groups) < 3)) {
+    stop("Review CFA structure: the proposed model requires at least three indicators per factor.")
+  }
+  CFA_model <- paste(vapply(names(factor_groups), function(factor) {
+    paste0(factor, " =~ ", paste(factor_groups[[factor]], collapse=" + "))
+  }, character(1)), collapse="\n")
+  cat(CFA_model, "\n")
+  writeLines(CFA_model, file.path(NUM,"Text","CFA_Model_Specification.txt"))
+
+  # Illustrative specification only (not used for fitting):
+  # Financial_Capacity =~ Annual_Income + Credit_Limit + Credit_Score
+  # Spending =~ Online_Shopping_Spending +
+  #   Grocery_Spending + Dining_Spending + Entertainment_Spending
+  # Credit_Behavior =~ Credit_Utilization +
+  #   Cash_Advance_Amount
+
+  CFA_fit <- lavaan::cfa(model=CFA_model, data=as.data.frame(Z),
+                         estimator="MLR", std.lv=TRUE)
+  if (!lavaan::lavInspect(CFA_fit,"converged")) stop("CFA did not converge.")
+  CFA_admissible <- lavaan::lavInspect(CFA_fit,"post.check")
+  if (!CFA_admissible) warning("CFA solution may be inadmissible.")
+  summary(CFA_fit, fit.measures=TRUE, standardized=TRUE, rsquare=TRUE)
+
+  # 4. Fit statistics and standardized loadings
+  CFA_measures <- lavaan::fitMeasures(CFA_fit, c(
+    "chisq.scaled","df.scaled","pvalue.scaled","cfi.robust",
+    "tli.robust","rmsea.robust","rmsea.ci.lower.robust",
+    "rmsea.ci.upper.robust","srmr","aic","bic"))
+  CFA_Fit_Statistics <- data.frame(Measure=names(CFA_measures),
+                                   Value=as.numeric(CFA_measures))
+  print(CFA_Fit_Statistics, row.names=FALSE)
+  write_table(CFA_Fit_Statistics,"CFA_Fit_Statistics")
+  CFA_parameters <- lavaan::standardizedSolution(CFA_fit)
+  CFA_Loadings <- subset(CFA_parameters, op == "=~")
+  print(CFA_Loadings, row.names=FALSE)
+  write_table(CFA_Loadings,"CFA_Standardized_Loadings")
+
+  # 5. CFA communalities and uniquenesses
+  CFA_std <- lavaan::lavInspect(CFA_fit,"std")
+  CFA_L <- CFA_std$lambda
+  CFA_Uniquenesses <- diag(CFA_std$theta)
+  CFA_Communalities <- 1-CFA_Uniquenesses
+  CFA_Uniqueness_Table <- data.frame(
+    Variable=rownames(CFA_std$theta),
+    Communality=as.numeric(CFA_Communalities),
+    Uniqueness=as.numeric(CFA_Uniquenesses),
+    Near_Zero=CFA_Uniquenesses >= 0 & CFA_Uniquenesses < threshold,
+    Negative=CFA_Uniquenesses < 0)
+  CFA_Near_Zero <- sum(CFA_Uniqueness_Table$Near_Zero)
+  CFA_Negative <- sum(CFA_Uniqueness_Table$Negative)
+  print(CFA_Uniqueness_Table,row.names=FALSE)
+  write_table(CFA_Uniqueness_Table,"CFA_Communalities_Uniquenesses")
+
+  # 6. Reproduced and residual correlations
+  CFA_R <- cov2cor(fitted(CFA_fit)$cov)
+  CFA_R <- CFA_R[colnames(R),colnames(R),drop=FALSE]
+  CFA_res <- R-CFA_R
+  CFA_off <- CFA_res[lower.tri(CFA_res)]
+  CFA_Residual_Statistics <- data.frame(
+    RMSR=sqrt(mean(CFA_off^2)),
+    Max_Absolute_Residual=max(abs(CFA_off)),
+    Residual_Fraction_Above_005=mean(abs(CFA_off) > 0.05),
+    Near_Zero_Uniquenesses=CFA_Near_Zero,
+    Negative_Uniquenesses=CFA_Negative,
+    Admissible=CFA_admissible)
+  save_result_table(CFA_R,file.path(NUM,"CSV","CFA_Reproduced_Correlations.csv"))
+  save_result_table(CFA_res,file.path(NUM,"CSV","CFA_Residual_Correlations.csv"))
+  write_table(CFA_Residual_Statistics,"CFA_Residual_Statistics")
+
+
+  # 8. Combined numerical report
+  base_values <- c(
+    Sample_Size=n, Number_of_Variables=p,
+    Retained_Principal_Components=k,
+    PCA_Cumulative_Variance_Percent=vc$Cumulative_Percent[k],
+    Generalized_Variance=GV,
+    Generalized_Variance_Effect_Size=GV_effect_size,
+    Adjusted_Generalized_Variance_Effect_Size=GV_effect_size_adjusted,
+    KMO_Overall=KMO$MSA, Bartlett_Chi_Square=bart$chisq,
+    Bartlett_df=bart$df, Bartlett_p_value=bart$p.value,
+    Number_of_Factors=best, EFA_Near_Zero_Uniquenesses=near_zero,
+    EFA_Negative_Uniquenesses=negative_uniqueness,
+    CFA_Near_Zero_Uniquenesses=CFA_Near_Zero,
+    CFA_Negative_Uniquenesses=CFA_Negative,
+    CFA_Admissible=as.numeric(CFA_admissible))
+  all_values <- c(base_values, setNames(as.numeric(CFA_measures),
+                                      paste0("CFA_",names(CFA_measures))))
+  Final_Summary <- data.frame(Measure=names(all_values),Value=as.numeric(all_values))
+  print(Final_Summary,row.names=FALSE)
+  write_table(Final_Summary,"Final_PCA_EFA_CFA_Summary")
+  saveRDS(CFA_fit,file.path(NUM,"Models","CFA_Model.rds"))
+  capture.output(summary(CFA_fit,fit.measures=TRUE,standardized=TRUE,rsquare=TRUE),
+                 file=file.path(NUM,"Text","CFA_Complete_Summary.txt"))
+  capture.output(print(Final_Summary,row.names=FALSE),
+                 file=file.path(NUM,"Text","Final_PCA_EFA_CFA_Summary.txt"))
+  CFA_status <- if (CFA_admissible) "Converged; passed admissibility check" else "Converged; potentially inadmissible"
+  tryCatch({
+    # 7. CFA plots (original paired and heat functions)
+    paired("CFA_01_Factor_Loadings", "CFA | Confirmatory factor structure",
+      function() heat(CFA_L,"(a) Standardized factor loadings",
+                       lim=max(1,abs(CFA_L))),
+      function() {
+        par(mar=c(5,13,3,1))
+        H <- rbind(Communality=CFA_Communalities, Uniqueness=CFA_Uniquenesses)
+        barplot(H,horiz=TRUE,names.arg=gsub("_"," ",names(CFA_Communalities)),
+                las=1,cex.names=.66,col=c("#2166AC","#CCCCCC"),
+                xlab="Proportion of variance",main="(b) Communalities and uniquenesses")
+        legend("bottomright",legend=rownames(H),fill=c("#2166AC","#CCCCCC"),bty="n")
+      },w=20,h=10)
+    paired("CFA_02_Observed_Reproduced", "CFA | Observed and reproduced correlations",
+      function() heat(R,"(a) Observed correlations"),
+      function() heat(CFA_R,"(b) CFA-reproduced correlations"),w=20,h=10)
+    paired("CFA_03_Residual_Diagnostics", "CFA | Residual diagnostics",
+      function() {
+        S <- CFA_res; diag(S) <- NA_real_
+        heat(S,"(a) Residual correlation matrix",lim=max(.05,max(abs(CFA_off))))
+      },
+      function() {
+        par(mar=c(5,5,3,1))
+        hist(abs(CFA_off),breaks=25,col="#2166AC",border="white",
+             xlab="Absolute off-diagonal residual",main="(b) Residual distribution")
+        abline(v=.05,col="red",lty=2)
+      },w=20,h=10)
+  }, error=function(e) warning("CFA plotting: ", conditionMessage(e)))
+  list(summary=Final_Summary, status=CFA_status)
+}
+CFA_result <- tryCatch(run_CFA(), error=function(e) {
+  warning("CFA not completed: ", conditionMessage(e))
+  list(summary=Final_Summary, status=paste("CFA not completed:", conditionMessage(e)))
+})
+Final_Summary <- CFA_result$summary
+CFA_status <- CFA_result$status
+writeLines(CFA_status, file.path(NUM,"Text","CFA_Status.txt"))
+capture.output(print(Final_Summary,row.names=FALSE), cat("CFA status:", CFA_status,"\n"),
+               file=file.path(NUM,"Text","Final_PCA_EFA_CFA_Summary.txt"))
+# END ADDED
+
+
 capture.output(list(PCA_Retention=read.csv(file.path(NUM,"CSV","PCA_Retention.csv")),
- EFA_Fit=metrics,KMO=KMO$MSA,
- Transformation="Box-Cox",
- Caution="ML EFA chi-square and RMSEA assume approximate multivariate normality."),
- file=file.path(NUM,"Text","Analysis_Summary.txt"))
+                    EFA_Fit=metrics,KMO=KMO$MSA,
+                    Transformation="Box-Cox",
+                    Caution="ML EFA chi-square and RMSEA assume approximate multivariate normality."),
+               file=file.path(NUM,"Text","Analysis_Summary.txt"))
 
 ###  
 # The following will save our result in my folder:
@@ -376,9 +600,9 @@ for (nm in c("Correlation_Transformed", "Covariance_Transformed", "Covariance_Or
           paste0("PCA_Scores_", nm))
   retained <- which(summary_pca(f)$Cumulative_Percent >= 80)[1]
   num_csv(data.frame(Method=nm, N=n, Variables=p,
-            Components_80pct=retained,
-            Cumulative_at_80pct=summary_pca(f)$Cumulative_Percent[retained],
-            Kaiser_Count=if(nm == "Correlation_Transformed") sum(f$sdev^2 > 1) else NA_integer_),
+                     Components_80pct=retained,
+                     Cumulative_at_80pct=summary_pca(f)$Cumulative_Percent[retained],
+                     Kaiser_Count=if(nm == "Correlation_Transformed") sum(f$sdev^2 > 1) else NA_integer_),
           paste0("PCA_Retention_", nm))
   saveRDS(f, file.path(NUM,"Models",paste0("PCA_Model_", nm, ".rds")))
 }
@@ -446,12 +670,21 @@ print(data.frame(Variable=rownames(L), Communality=fit$communality,
                  Uniqueness=fit$uniquenesses),row.names=FALSE)
 cat("\nFactor model fit\n"); print(metrics,row.names=FALSE)
 if(!is.null(fit$Vaccounted)) {
- cat("\nVariance by factor\n"); print(fit$Vaccounted)
+  cat("\nVariance by factor\n"); print(fit$Vaccounted)
 }
 cat("\nAbsolute residual correlations\n")
 print(summary(abs(off)))
 cat("\nInterpret the ML chi-square test and RMSEA cautiously\n")
 cat("when multivariate normality is doubtful.\n")
+# ======================================================================
+# ADDED: Include the new analyses in the original numerical report
+# ======================================================================
+cat("\nAdditional PCA, EFA and CFA results\n")
+print(Final_Summary, row.names=FALSE)
+cat("CFA status:", CFA_status, "\n")
+# END ADDED
+
+
 sink()
 if (!file.copy(file.path(NUM, "Text", "Complete_Numerical_Summary.txt"),
                file.path(NUM, "Text", "PCA_FA_Summary.text"), overwrite = TRUE))
@@ -475,4 +708,3 @@ cat("\n",
     "                                                            \n",
     "============================================================\n",
     sep = "")
-
