@@ -16,7 +16,8 @@ setwd("C:/Users/ddcdq7/OneDrive - University of Missouri/Fall2026/MVA/Project")
 DATA_FILE <- "synthetic_credit_card_customer_behavior_dataset.csv"
 OUT <- "C:/Users/ddcdq7/OneDrive - University of Missouri/Fall2026/MVA/Project/Proj-results-dejene"
 dir.create(OUT, showWarnings=FALSE, recursive=TRUE)
-NUM <- file.path(OUT, "Dejene-Results-Reduced")
+# MODIFIED: Separate folder to avoid mixing earlier and revised CFA results.
+NUM <- file.path(OUT, "Dejene-Results-Reduced-CFA")
 dir.create(NUM, showWarnings=FALSE, recursive=TRUE)
 if (!requireNamespace("writexl", quietly = TRUE)) {
   stop("Install the Excel package first: install.packages('writexl')")
@@ -406,6 +407,48 @@ paired("FA_04_Residual_Diagnostics", "FA | Residual correlations and magnitude",
        },w=20,h=10)
 
 # ======================================================================
+# ADDED: Standalone report figures for KMO and EFA uniquenesses
+# ======================================================================
+# Plot 1: Variable-specific measures of sampling adequacy.
+plot_both("FA_05_KMO_by_Variable", function() {
+  par(mar=c(5,13,4,3))
+  msa <- sort(KMO$MSAi)
+  bp <- barplot(msa, horiz=TRUE,
+    names.arg=gsub("_", " ", names(msa)), las=1,
+    cex.names=.85, xlim=c(0,1.12),
+    col=ifelse(msa < 0.50, "#B2182B", "#2166AC"),
+    border=NA, xlab="Measure of sampling adequacy (MSA)",
+    main="Variable-specific KMO measures", xaxt="n")
+  axis(1, at=seq(0,1,by=.2))
+  abline(v=.50, lty=2, col="grey30", lwd=2)
+  text(msa+.015, bp, labels=sprintf("%.4f",msa), pos=4, cex=.8)
+  mtext(sprintf("Overall KMO = %.4f; reference threshold = 0.50",KMO$MSA),
+        side=3, line=.3, cex=.85)
+}, w=12,h=9)
+
+# Plot 2: Common and unique variance, with a 0.95 communality reference.
+plot_both("FA_06_Communalities_Uniquenesses", function() {
+  par(mar=c(5,13,5,3))
+  ii <- rev(seq_len(nrow(Uniqueness_Diagnostics)))
+  h2 <- Uniqueness_Diagnostics$Communality[ii]
+  u <- Uniqueness_Diagnostics$Uniqueness[ii]
+  H <- rbind(Communality=h2, Uniqueness=u)
+  bp <- barplot(H, horiz=TRUE,
+    names.arg=gsub("_", " ", Uniqueness_Diagnostics$Variable[ii]),
+    las=1, cex.names=.85, col=c("#2166AC","#BDBDBD"), border=NA,
+    xlim=c(0,1.15), xaxt="n", xlab="Proportion of variance",
+    main="Common and unique variance")
+  axis(1, at=seq(0,1,by=.2))
+  abline(v=1-threshold, col="#B2182B", lty=2, lwd=2)
+  text(rep(1.015,length(bp)), bp, labels=sprintf("%.1f%%",100*h2),
+       pos=4, cex=.8)
+  legend("top", inset=c(0,-.045), xpd=NA, horiz=TRUE,
+         legend=rownames(H), fill=c("#2166AC","#BDBDBD"),
+         border=NA, bty="n", cex=.8)
+}, w=12,h=9)
+# END ADDED
+
+# ======================================================================
 # ADDED: Confirmatory factor analysis, CFA plots and combined numerical results
 # ======================================================================
 # Install once if needed: install.packages("lavaan")
@@ -428,33 +471,47 @@ CFA_status <- "Not fitted"
 run_CFA <- function() {
   if (!requireNamespace("lavaan", quietly=TRUE))
     stop("Install lavaan first: install.packages('lavaan')")
-  # 3. CFA measurement model
+  # MODIFIED: Replace automatic six-factor assignment by a two-factor
+  # measurement model. This is an EFA-informed, same-sample assessment.
+  # EFA factor retention remains unchanged; CFA is a separate model.
   factor_assignment <- apply(abs(L), 1, which.max)
-  # This is an EFA-informed assessment on the same sample, not independent validation.
+  CFA_EFA_Assignment <- data.frame(
+    Variable=rownames(L), Factor=paste0("ML", factor_assignment),
+    EFA_Loading=L[cbind(seq_len(nrow(L)), factor_assignment)])
+  write_table(CFA_EFA_Assignment, "CFA_EFA_Automatic_Assignment")
+
+  # Financial activity: monetary capacity, spending and payment amounts.
+  # Credit behavior: payment ratio, utilization and credit score.
+  factor_groups <- list(
+    Financial_Activity=c("Annual_Income", "Credit_Limit",
+      "Avg_Transaction_Value", "Online_Shopping_Spending",
+      "Grocery_Spending", "Fuel_Spending", "Dining_Spending",
+      "Travel_Spending", "Entertainment_Spending", "Utility_Bill_Spending",
+      "Payment_Amount", "Cash_Advance_Amount"),
+    Credit_Behavior=c("Payment_Ratio", "Credit_Utilization", "Credit_Score"))
+  # Use only variables retained by preprocessing, and check coverage.
+  factor_groups <- lapply(factor_groups, intersect, y=colnames(Z))
+  assigned <- unlist(factor_groups, use.names=FALSE)
+  if (anyDuplicated(assigned) || !setequal(assigned, colnames(Z)))
+    stop("CFA specification does not cover the retained variables exactly once.")
+  if (any(lengths(factor_groups) < 3))
+    stop("A revised CFA factor has fewer than three retained indicators.")
   CFA_structure <- data.frame(
-    Variable=rownames(L), Factor=paste0("F", factor_assignment),
-    Loading=L[cbind(seq_len(nrow(L)), factor_assignment)])
+    Variable=assigned,
+    Factor=rep(names(factor_groups), lengths(factor_groups)),
+    stringsAsFactors=FALSE)
   print(CFA_structure, row.names=FALSE)
   write_table(CFA_structure, "CFA_Factor_Structure")
-  factor_groups <- split(CFA_structure$Variable, CFA_structure$Factor)
-  if (length(factor_groups) != best || any(lengths(factor_groups) < 3)) {
-    stop("Review CFA structure: the proposed model requires at least three indicators per factor.")
-  }
   CFA_model <- paste(vapply(names(factor_groups), function(factor) {
     paste0(factor, " =~ ", paste(factor_groups[[factor]], collapse=" + "))
   }, character(1)), collapse="\n")
   cat(CFA_model, "\n")
   writeLines(CFA_model, file.path(NUM,"Text","CFA_Model_Specification.txt"))
 
-  # Illustrative specification only (not used for fitting):
-  # Financial_Capacity =~ Annual_Income + Credit_Limit + Credit_Score
-  # Spending =~ Online_Shopping_Spending +
-  #   Grocery_Spending + Dining_Spending + Entertainment_Spending
-  # Credit_Behavior =~ Credit_Utilization +
-  #   Cash_Advance_Amount
-
+  # Correlated factors, unit latent variances, no cross-loadings.
+  # The specification may fit poorly; report fit and inadmissibility honestly.
   CFA_fit <- lavaan::cfa(model=CFA_model, data=as.data.frame(Z),
-                         estimator="MLR", std.lv=TRUE)
+                         estimator="MLR", std.lv=TRUE, orthogonal=FALSE)
   if (!lavaan::lavInspect(CFA_fit,"converged")) stop("CFA did not converge.")
   CFA_admissible <- lavaan::lavInspect(CFA_fit,"post.check")
   if (!CFA_admissible) warning("CFA solution may be inadmissible.")
@@ -487,6 +544,9 @@ run_CFA <- function() {
     Negative=CFA_Uniquenesses < 0)
   CFA_Near_Zero <- sum(CFA_Uniqueness_Table$Near_Zero)
   CFA_Negative <- sum(CFA_Uniqueness_Table$Negative)
+  # Export estimated latent factor correlations as an additional diagnostic.
+  save_result_table(CFA_std$psi,
+                    file.path(NUM,"CSV","CFA_Factor_Correlations.csv"))
   print(CFA_Uniqueness_Table,row.names=FALSE)
   write_table(CFA_Uniqueness_Table,"CFA_Communalities_Uniquenesses")
 
@@ -519,6 +579,7 @@ run_CFA <- function() {
     Bartlett_df=bart$df, Bartlett_p_value=bart$p.value,
     Number_of_Factors=best, EFA_Near_Zero_Uniquenesses=near_zero,
     EFA_Negative_Uniquenesses=negative_uniqueness,
+    CFA_Number_of_Factors=length(factor_groups),
     CFA_Near_Zero_Uniquenesses=CFA_Near_Zero,
     CFA_Negative_Uniquenesses=CFA_Negative,
     CFA_Admissible=as.numeric(CFA_admissible))
@@ -541,7 +602,7 @@ run_CFA <- function() {
       function() {
         par(mar=c(5,13,3,1))
         H <- rbind(Communality=CFA_Communalities, Uniqueness=CFA_Uniquenesses)
-        barplot(H,horiz=TRUE,names.arg=gsub("_"," ",names(CFA_Communalities)),
+        barplot(H,horiz=TRUE,names.arg=gsub("_"," ",rownames(CFA_std$theta)),
                 las=1,cex.names=.66,col=c("#2166AC","#CCCCCC"),
                 xlab="Proportion of variance",main="(b) Communalities and uniquenesses")
         legend("bottomright",legend=rownames(H),fill=c("#2166AC","#CCCCCC"),bty="n")
@@ -570,6 +631,7 @@ CFA_result <- tryCatch(run_CFA(), error=function(e) {
 Final_Summary <- CFA_result$summary
 CFA_status <- CFA_result$status
 writeLines(CFA_status, file.path(NUM,"Text","CFA_Status.txt"))
+write_table(data.frame(Status=CFA_status), "CFA_Status")
 capture.output(print(Final_Summary,row.names=FALSE), cat("CFA status:", CFA_status,"\n"),
                file=file.path(NUM,"Text","Final_PCA_EFA_CFA_Summary.txt"))
 # END ADDED
