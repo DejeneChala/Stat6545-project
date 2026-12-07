@@ -1,4 +1,3 @@
-
 # ************************************************************************
 #
 #   R code for  PCA and FA
@@ -16,14 +15,21 @@ setwd("C:/Users/ddcdq7/OneDrive - University of Missouri/Fall2026/MVA/Project")
 DATA_FILE <- "synthetic_credit_card_customer_behavior_dataset.csv"
 OUT <- "C:/Users/ddcdq7/OneDrive - University of Missouri/Fall2026/MVA/Project/Proj-results-dejene"
 dir.create(OUT, showWarnings=FALSE, recursive=TRUE)
-# MODIFIED: Separate folder to avoid mixing earlier and revised CFA results.
+# Preserve the existing output directory; same-named files are overwritten.
 NUM <- file.path(OUT, "Dejene-Results-Reduced-CFA")
 dir.create(NUM, showWarnings=FALSE, recursive=TRUE)
-if (!requireNamespace("writexl", quietly = TRUE)) {
-  stop("Install the Excel package first: install.packages('writexl')")
+for (pkg in c("writexl", "psych", "lavaan")) {
+  if (!requireNamespace(pkg, quietly=TRUE))
+    stop("Install required package: install.packages('", pkg, "')")
 }
+run_started <- Sys.time()
 for (folder in c("PNG", "PDF", "Excel", "Text", "CSV", "Models")) {
-  dir.create(file.path(NUM, folder), recursive = TRUE, showWarnings = FALSE)
+  path <- file.path(NUM, folder)
+  dir.create(path, recursive=TRUE, showWarnings=FALSE)
+  if (!dir.exists(path)) stop("Cannot create folder: ", path)
+  probe <- tempfile(tmpdir=path)
+  if (!file.create(probe)) stop("Cannot write to folder: ", path)
+  unlink(probe)
 }
 
 # Keep the CSV and save the same table as an Excel workbook.
@@ -32,7 +38,10 @@ save_result_table <- function(x, file, row.names = TRUE) {
   utils::write.csv(table, file, row.names = row.names)
   if (row.names) table <- data.frame(Row = rownames(table), table, check.names = FALSE)
   workbook <- paste0(tools::file_path_sans_ext(basename(file)), ".xlsx")
-  writexl::write_xlsx(table, file.path(NUM, "Excel", workbook))
+  excel_file <- file.path(NUM, "Excel", workbook)
+  writexl::write_xlsx(table, excel_file)
+  if (!all(file.exists(c(file, excel_file)))) stop("Export failed: ", file)
+  message("Saved: ", basename(file), " and ", workbook)
 }
 # read data Package check
 
@@ -414,11 +423,11 @@ plot_both("FA_05_KMO_by_Variable", function() {
   par(mar=c(5,13,4,3))
   msa <- sort(KMO$MSAi)
   bp <- barplot(msa, horiz=TRUE,
-    names.arg=gsub("_", " ", names(msa)), las=1,
-    cex.names=.85, xlim=c(0,1.12),
-    col=ifelse(msa < 0.50, "#B2182B", "#2166AC"),
-    border=NA, xlab="Measure of sampling adequacy (MSA)",
-    main="Variable-specific KMO measures", xaxt="n")
+                names.arg=gsub("_", " ", names(msa)), las=1,
+                cex.names=.85, xlim=c(0,1.12),
+                col=ifelse(msa < 0.50, "#B2182B", "#2166AC"),
+                border=NA, xlab="Measure of sampling adequacy (MSA)",
+                main="Variable-specific KMO measures", xaxt="n")
   axis(1, at=seq(0,1,by=.2))
   abline(v=.50, lty=2, col="grey30", lwd=2)
   text(msa+.015, bp, labels=sprintf("%.4f",msa), pos=4, cex=.8)
@@ -434,10 +443,10 @@ plot_both("FA_06_Communalities_Uniquenesses", function() {
   u <- Uniqueness_Diagnostics$Uniqueness[ii]
   H <- rbind(Communality=h2, Uniqueness=u)
   bp <- barplot(H, horiz=TRUE,
-    names.arg=gsub("_", " ", Uniqueness_Diagnostics$Variable[ii]),
-    las=1, cex.names=.85, col=c("#2166AC","#BDBDBD"), border=NA,
-    xlim=c(0,1.15), xaxt="n", xlab="Proportion of variance",
-    main="Common and unique variance")
+                names.arg=gsub("_", " ", Uniqueness_Diagnostics$Variable[ii]),
+                las=1, cex.names=.85, col=c("#2166AC","#BDBDBD"), border=NA,
+                xlim=c(0,1.15), xaxt="n", xlab="Proportion of variance",
+                main="Common and unique variance")
   axis(1, at=seq(0,1,by=.2))
   abline(v=1-threshold, col="#B2182B", lty=2, lwd=2)
   text(rep(1.015,length(bp)), bp, labels=sprintf("%.1f%%",100*h2),
@@ -452,7 +461,7 @@ plot_both("FA_06_Communalities_Uniquenesses", function() {
 # ADDED: Confirmatory factor analysis, CFA plots and combined numerical results
 # ======================================================================
 # Install once if needed: install.packages("lavaan")
-# The proposed measurement structure comes from EFA on the same data.
+# The revised measurement structure is motivated by the observed correlations on the same data.
 # CFA failure will not prevent saving the original PCA/EFA results.
 base_values <- c(
   Sample_Size=n, Number_of_Variables=p,
@@ -471,31 +480,44 @@ CFA_status <- "Not fitted"
 run_CFA <- function() {
   if (!requireNamespace("lavaan", quietly=TRUE))
     stop("Install lavaan first: install.packages('lavaan')")
-  # MODIFIED: Replace automatic six-factor assignment by a two-factor
-  # measurement model. This is an EFA-informed, same-sample assessment.
-  # EFA factor retention remains unchanged; CFA is a separate model.
+  # Revised same-sample CFA: one financial activity factor, nine indicators.
+  # PCA and EFA retain their original variables.
   factor_assignment <- apply(abs(L), 1, which.max)
   CFA_EFA_Assignment <- data.frame(
     Variable=rownames(L), Factor=paste0("ML", factor_assignment),
     EFA_Loading=L[cbind(seq_len(nrow(L)), factor_assignment)])
   write_table(CFA_EFA_Assignment, "CFA_EFA_Automatic_Assignment")
-
-  # Financial activity: monetary capacity, spending and payment amounts.
-  # Credit behavior: payment ratio, utilization and credit score.
-  factor_groups <- list(
-    Financial_Activity=c("Annual_Income", "Credit_Limit",
-      "Avg_Transaction_Value", "Online_Shopping_Spending",
-      "Grocery_Spending", "Fuel_Spending", "Dining_Spending",
-      "Travel_Spending", "Entertainment_Spending", "Utility_Bill_Spending",
-      "Payment_Amount", "Cash_Advance_Amount"),
-    Credit_Behavior=c("Payment_Ratio", "Credit_Utilization", "Credit_Score"))
-  # Use only variables retained by preprocessing, and check coverage.
-  factor_groups <- lapply(factor_groups, intersect, y=colnames(Z))
+  factor_groups <- list(Financial_Activity=c(
+    "Annual_Income", "Avg_Transaction_Value", "Online_Shopping_Spending",
+    "Grocery_Spending", "Fuel_Spending", "Dining_Spending",
+    "Travel_Spending", "Entertainment_Spending", "Utility_Bill_Spending"))
   assigned <- unlist(factor_groups, use.names=FALSE)
-  if (anyDuplicated(assigned) || !setequal(assigned, colnames(Z)))
-    stop("CFA specification does not cover the retained variables exactly once.")
-  if (any(lengths(factor_groups) < 3))
-    stop("A revised CFA factor has fewer than three retained indicators.")
+  missing <- setdiff(assigned, colnames(Z))
+  if (length(missing)) stop("Missing CFA indicators: ", paste(missing, collapse=", "))
+  Z_CFA <- as.data.frame(Z[, assigned, drop=FALSE])
+  R_CFA <- cor(Z_CFA)
+  diag_cor <- function(M) {
+    e <- eigen(M, symmetric=TRUE, only.values=TRUE)$values
+    c(Variables=ncol(M), Minimum_Eigenvalue=min(e), Maximum_Eigenvalue=max(e),
+      Condition_Number=max(e)/min(e), Determinant=det(M))
+  }
+  original_diag <- diag_cor(R)
+  reduced_diag <- diag_cor(R_CFA)
+  write_table(data.frame(Diagnostic=names(original_diag),
+                         Original=as.numeric(original_diag),
+                         Revised=as.numeric(reduced_diag)), "CFA_Correlation_Diagnostics")
+  reasons <- c(Credit_Limit="Redundant with annual income (r = 0.984)",
+               Payment_Amount="Related to financial and credit behavior",
+               Payment_Ratio="Incompatible credit factor correlation pattern",
+               Credit_Utilization="Incompatible credit factor correlation pattern",
+               Credit_Score="Incompatible credit factor correlation pattern",
+               Cash_Advance_Amount="Relatively weak financial activity correlations")
+  excluded <- setdiff(colnames(Z), assigned)
+  write_table(data.frame(Variable=excluded, Reason=unname(reasons[excluded])),
+              "CFA_Excluded_Variables")
+  save_result_table(R_CFA, file.path(NUM,"CSV","CFA_Observed_Correlations.csv"))
+  writeLines("Revised same-sample CFA; not independent confirmation. PCA/EFA use all retained variables.",
+             file.path(NUM,"Text","CFA_Interpretation.txt"))
   CFA_structure <- data.frame(
     Variable=assigned,
     Factor=rep(names(factor_groups), lengths(factor_groups)),
@@ -507,16 +529,54 @@ run_CFA <- function() {
   }, character(1)), collapse="\n")
   cat(CFA_model, "\n")
   writeLines(CFA_model, file.path(NUM,"Text","CFA_Model_Specification.txt"))
-
-  # Correlated factors, unit latent variances, no cross-loadings.
+  
+  # One factor, unit latent variance, uncorrelated measurement errors.
   # The specification may fit poorly; report fit and inadmissibility honestly.
-  CFA_fit <- lavaan::cfa(model=CFA_model, data=as.data.frame(Z),
-                         estimator="MLR", std.lv=TRUE, orthogonal=FALSE)
-  if (!lavaan::lavInspect(CFA_fit,"converged")) stop("CFA did not converge.")
+  # CFA estimation with improved optimization settings
+  
+  set.seed(123)
+  
+  CFA_fit <- lavaan::cfa(
+    model = CFA_model,
+    data = Z_CFA,
+    estimator = "MLR",
+    std.lv = TRUE,
+    orthogonal = FALSE,
+    optim.method = "nlminb",
+    control = list(
+      iter.max = 50000,
+      eval.max = 100000
+    )
+  )
+  
+  # Alternative optimizer if the first attempt fails
+  
+  if (!lavaan::lavInspect(CFA_fit, "converged")) {
+    
+    cat("NLMINB failed. Trying BFGS optimizer...\n")
+    
+    CFA_fit <- lavaan::cfa(
+      model = CFA_model,
+      data = Z_CFA,
+      estimator = "MLR",
+      std.lv = TRUE,
+      orthogonal = FALSE,
+      optim.method = "BFGS",
+      control = list(maxit = 50000)
+    )
+  }
+  
+  # Check convergence
+  
+  if (!lavaan::lavInspect(CFA_fit, "converged")) {
+    stop("CFA did not converge using either optimizer.")
+  }
+  
+  cat("CFA successfully converged.\n")
   CFA_admissible <- lavaan::lavInspect(CFA_fit,"post.check")
   if (!CFA_admissible) warning("CFA solution may be inadmissible.")
-  summary(CFA_fit, fit.measures=TRUE, standardized=TRUE, rsquare=TRUE)
-
+  print(summary(CFA_fit, fit.measures=TRUE, standardized=TRUE, rsquare=TRUE))
+  
   # 4. Fit statistics and standardized loadings
   CFA_measures <- lavaan::fitMeasures(CFA_fit, c(
     "chisq.scaled","df.scaled","pvalue.scaled","cfi.robust",
@@ -530,7 +590,7 @@ run_CFA <- function() {
   CFA_Loadings <- subset(CFA_parameters, op == "=~")
   print(CFA_Loadings, row.names=FALSE)
   write_table(CFA_Loadings,"CFA_Standardized_Loadings")
-
+  
   # 5. CFA communalities and uniquenesses
   CFA_std <- lavaan::lavInspect(CFA_fit,"std")
   CFA_L <- CFA_std$lambda
@@ -544,16 +604,18 @@ run_CFA <- function() {
     Negative=CFA_Uniquenesses < 0)
   CFA_Near_Zero <- sum(CFA_Uniqueness_Table$Near_Zero)
   CFA_Negative <- sum(CFA_Uniqueness_Table$Negative)
-  # Export estimated latent factor correlations as an additional diagnostic.
+  # A one-factor model has only a 1 x 1 latent correlation matrix (1).
   save_result_table(CFA_std$psi,
                     file.path(NUM,"CSV","CFA_Factor_Correlations.csv"))
   print(CFA_Uniqueness_Table,row.names=FALSE)
   write_table(CFA_Uniqueness_Table,"CFA_Communalities_Uniquenesses")
-
+  
   # 6. Reproduced and residual correlations
-  CFA_R <- cov2cor(fitted(CFA_fit)$cov)
-  CFA_R <- CFA_R[colnames(R),colnames(R),drop=FALSE]
-  CFA_res <- R-CFA_R
+  CFA_R <- cov2cor(
+    lavaan::lavInspect(CFA_fit, "cov.ov")
+  )
+  CFA_R <- CFA_R[assigned,assigned,drop=FALSE]
+  CFA_res <- R_CFA-CFA_R
   CFA_off <- CFA_res[lower.tri(CFA_res)]
   CFA_Residual_Statistics <- data.frame(
     RMSR=sqrt(mean(CFA_off^2)),
@@ -565,8 +627,8 @@ run_CFA <- function() {
   save_result_table(CFA_R,file.path(NUM,"CSV","CFA_Reproduced_Correlations.csv"))
   save_result_table(CFA_res,file.path(NUM,"CSV","CFA_Residual_Correlations.csv"))
   write_table(CFA_Residual_Statistics,"CFA_Residual_Statistics")
-
-
+  
+  
   # 8. Combined numerical report
   base_values <- c(
     Sample_Size=n, Number_of_Variables=p,
@@ -579,12 +641,13 @@ run_CFA <- function() {
     Bartlett_df=bart$df, Bartlett_p_value=bart$p.value,
     Number_of_Factors=best, EFA_Near_Zero_Uniquenesses=near_zero,
     EFA_Negative_Uniquenesses=negative_uniqueness,
+    CFA_Number_of_Variables=length(assigned),
     CFA_Number_of_Factors=length(factor_groups),
     CFA_Near_Zero_Uniquenesses=CFA_Near_Zero,
     CFA_Negative_Uniquenesses=CFA_Negative,
     CFA_Admissible=as.numeric(CFA_admissible))
   all_values <- c(base_values, setNames(as.numeric(CFA_measures),
-                                      paste0("CFA_",names(CFA_measures))))
+                                        paste0("CFA_",names(CFA_measures))))
   Final_Summary <- data.frame(Measure=names(all_values),Value=as.numeric(all_values))
   print(Final_Summary,row.names=FALSE)
   write_table(Final_Summary,"Final_PCA_EFA_CFA_Summary")
@@ -597,31 +660,34 @@ run_CFA <- function() {
   tryCatch({
     # 7. CFA plots (original paired and heat functions)
     paired("CFA_01_Factor_Loadings", "CFA | Confirmatory factor structure",
-      function() heat(CFA_L,"(a) Standardized factor loadings",
-                       lim=max(1,abs(CFA_L))),
-      function() {
-        par(mar=c(5,13,3,1))
-        H <- rbind(Communality=CFA_Communalities, Uniqueness=CFA_Uniquenesses)
-        barplot(H,horiz=TRUE,names.arg=gsub("_"," ",rownames(CFA_std$theta)),
-                las=1,cex.names=.66,col=c("#2166AC","#CCCCCC"),
-                xlab="Proportion of variance",main="(b) Communalities and uniquenesses")
-        legend("bottomright",legend=rownames(H),fill=c("#2166AC","#CCCCCC"),bty="n")
-      },w=20,h=10)
+           function() heat(CFA_L,"(a) Standardized factor loadings",
+                           lim=max(1,abs(CFA_L))),
+           function() {
+             par(mar=c(5,13,3,1))
+             H <- rbind(Communality=CFA_Communalities, Uniqueness=CFA_Uniquenesses)
+             barplot(H,horiz=TRUE,names.arg=gsub("_"," ",rownames(CFA_std$theta)),
+                     las=1,cex.names=.66,col=c("#2166AC","#CCCCCC"),
+                     xlab="Proportion of variance",main="(b) Communalities and uniquenesses")
+             legend("bottomright",legend=rownames(H),fill=c("#2166AC","#CCCCCC"),bty="n")
+           },w=20,h=10)
     paired("CFA_02_Observed_Reproduced", "CFA | Observed and reproduced correlations",
-      function() heat(R,"(a) Observed correlations"),
-      function() heat(CFA_R,"(b) CFA-reproduced correlations"),w=20,h=10)
+           function() heat(R_CFA,"(a) Observed correlations"),
+           function() heat(CFA_R,"(b) CFA-reproduced correlations"),w=20,h=10)
     paired("CFA_03_Residual_Diagnostics", "CFA | Residual diagnostics",
-      function() {
-        S <- CFA_res; diag(S) <- NA_real_
-        heat(S,"(a) Residual correlation matrix",lim=max(.05,max(abs(CFA_off))))
-      },
-      function() {
-        par(mar=c(5,5,3,1))
-        hist(abs(CFA_off),breaks=25,col="#2166AC",border="white",
-             xlab="Absolute off-diagonal residual",main="(b) Residual distribution")
-        abline(v=.05,col="red",lty=2)
-      },w=20,h=10)
-  }, error=function(e) warning("CFA plotting: ", conditionMessage(e)))
+           function() {
+             S <- CFA_res; diag(S) <- NA_real_
+             heat(S,"(a) Residual correlation matrix",lim=max(.05,max(abs(CFA_off))))
+           },
+           function() {
+             par(mar=c(5,5,3,1))
+             hist(abs(CFA_off),breaks=25,col="#2166AC",border="white",
+                  xlab="Absolute off-diagonal residual",main="(b) Residual distribution")
+             abline(v=.05,col="red",lty=2)
+           },w=20,h=10)
+  }, error=function(e) {
+    CFA_status <<- paste(CFA_status, "| Plotting failed:", conditionMessage(e))
+    warning("CFA plotting: ", conditionMessage(e))
+  })
   list(summary=Final_Summary, status=CFA_status)
 }
 CFA_result <- tryCatch(run_CFA(), error=function(e) {
@@ -754,6 +820,40 @@ if (!file.copy(file.path(NUM, "Text", "Complete_Numerical_Summary.txt"),
 cat("Results folder:", normalizePath(NUM), "\n")
 
 
+
+# Verify the required outputs from this run (not stale files).
+expected_tables <- c("PCA_Generalized_Variance_Effect_Size", "FA_Diagnostics",
+  "FA_Uniqueness_Diagnostics", "FA_KMO_by_Variable", "CFA_Factor_Structure",
+  "CFA_Correlation_Diagnostics", "CFA_Excluded_Variables", "CFA_Observed_Correlations",
+  "CFA_Fit_Statistics", "CFA_Standardized_Loadings", "CFA_Communalities_Uniquenesses",
+  "CFA_Factor_Correlations", "CFA_Reproduced_Correlations", "CFA_Residual_Correlations",
+  "CFA_Residual_Statistics", "CFA_Status", "Final_PCA_EFA_CFA_Summary")
+expected_plots <- c("PCA_01_Scree_Comparison", "PCA_02_Cumulative_Variance_Comparison",
+  "PCA_03_Loadings_Comparison", "PCA_04_PC1_Contributions", "PCA_05_PC2_Contributions",
+  "PCA_06_Scores_Comparison", "PCA_07_Original_Transformed_Covariance",
+  "FA_01_Factor_Selection", "FA_02_Factor_Structure", "FA_03_Observed_Reproduced",
+  "FA_04_Residual_Diagnostics", "FA_05_KMO_by_Variable", "FA_06_Communalities_Uniquenesses",
+  "CFA_01_Factor_Loadings", "CFA_02_Observed_Reproduced", "CFA_03_Residual_Diagnostics")
+expected_files <- c(file.path(NUM,"CSV",paste0(expected_tables,".csv")),
+  file.path(NUM,"Excel",paste0(expected_tables,".xlsx")),
+  file.path(NUM,"PDF",paste0(expected_plots,".pdf")),
+  file.path(NUM,"PNG",paste0(expected_plots,".png")),
+  file.path(NUM,"Models","CFA_Model.rds"),
+  file.path(NUM,"Text",c("CFA_Complete_Summary.txt","CFA_Status.txt",
+                          "CFA_Model_Specification.txt","Complete_Numerical_Summary.txt")))
+info <- file.info(expected_files)
+verified <- !is.na(info$size) & info$size > 0 & !is.na(info$mtime) &
+            info$mtime >= run_started - 2
+Output_Verification <- data.frame(File=basename(expected_files),
+  Folder=basename(dirname(expected_files)), Status=ifelse(verified,"Saved","Missing or stale"))
+write_table(Output_Verification,"Output_Verification")
+print(Output_Verification,row.names=FALSE)
+cat("CFA status:", CFA_status, "\n")
+if (!all(verified) || !identical(CFA_status,"Converged; passed admissibility check")) {
+  warning("Review CFA_Status.txt and Output_Verification.xlsx; analysis is incomplete or inadmissible.")
+} else {
+  cat("All required outputs verified. Review CFA fit statistics before accepting the model.\n")
+}
 
 cat("\n",
     "============================================================\n",
