@@ -64,6 +64,23 @@ BoxM.Test=function(Cov,Spool,Ns){
   return(pval)
 }
 
+Manova.Eta2=function(fit){
+  #Effect sizes for every term in a manova fit.
+  #eta2_Wilks = 1 - Lambda^(1/s),  eta2_Pillai = V/s,  s = min(p, df of term)
+  wilks=summary(fit,test='Wilks')$stats
+  pillai=summary(fit,test='Pillai')$stats
+  p=ncol(fit$residuals)
+  terms=rownames(wilks)[rownames(wilks)!='Residuals']
+  out=data.frame(Term=terms,df=NA,s=NA,Wilks=NA,Pillai=NA,Eta2_Wilks=NA,Eta2_Pillai=NA)
+  for (i in seq_along(terms)){
+    df=wilks[terms[i],'Df']
+    s=min(p,df)
+    L=wilks[terms[i],'Wilks']
+    V=pillai[terms[i],'Pillai']
+    out[i,2:7]=c(df,s,L,V,1-L^(1/s),V/s)
+  }
+  return(out)
+}
 
 #Reset the output directory to prevent clogging up the GitHub repository with large output files.
 setwd(r"(C:\Users\tjgfx9\OneDrive - University of Missouri\Masters\Stat 6545\Project\Results)")
@@ -170,6 +187,9 @@ for (i in 1:length(CatVars)){
   print(summary(manova_model,test='Hotelling-Lawley'))
   print(summary(manova_model,test='Roy'))
   print(summary(manova_model,test='Pillai'))
+  cat('Effect sizes (eta squared) for:',CatVars[i],'\n')
+  print(Manova.Eta2(manova_model),digits=4,row.names=FALSE)
+  cat('\n')
   cat('ANOVA Results for:',CatVars[i])
   cat('\n')
   for (j in 1:length(NumVars)){
@@ -268,6 +288,9 @@ for (i in 1:(length(CatVars)-1)){
     print(summary(manova_model,test='Hotelling-Lawley'))
     print(summary(manova_model,test='Roy'))
     print(summary(manova_model,test='Pillai'))
+    cat('Effect sizes (eta squared) for:',CatVars[i],'and',CatVars[j],'\n')
+    print(Manova.Eta2(manova_model),digits=4,row.names=FALSE)
+    cat('\n')
     cat('ANOVA Results for:',CatVars[i],'and',CatVars[j])
     cat('\n')
     for (k in 1:length(NumVars)){
@@ -276,6 +299,9 @@ for (i in 1:(length(CatVars)-1)){
       cat('ANOVA Results for:',NumVars[k])
       cat('\n')
       print(summary(anova_model))
+      ss=summary(anova_model)[[1]]
+      eta2=ss[['Sum Sq']]/sum(ss[['Sum Sq']])
+      print(data.frame(Term=trimws(rownames(ss)),Eta2=round(eta2,4))[-nrow(ss),],row.names=FALSE)
     }
     cat('********************************************************')
     cat('\n\n\n\n\n')
@@ -287,7 +313,7 @@ sink()
 #Two Way CI's (Bonferroni and Unadjusted) for main effects of each pair of categorical variables.
 p=length(NumVars)
 alpha=0.05
-sink('TwoWayCI1124.txt',split=TRUE)
+sink('TwoWayCI.txt',split=TRUE)
 for (w in 1:2){
   if (w==1){cat('BONFERRONI CI\'S\n\n')}
   if (w==2){cat('UNADJUSTED CI\'S\n\n')}
