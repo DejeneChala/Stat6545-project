@@ -1,4 +1,3 @@
-
 ###***************************************************
 #
 #
@@ -19,7 +18,8 @@
 # Data and flder preparation
 
 DATA_FILE <- "C:/Users/ddcdq7/OneDrive - University of Missouri/Fall2026/MVA/Project/synthetic_credit_card_customer_behavior_dataset.csv"
-out <- file.path(dirname(DATA_FILE), "Proj-results-dejene", "diagnostics results")
+out <- file.path(dirname(DATA_FILE), "Proj-results-dejene",
+                 "diagnostics results - complete compact plots")
 dir.create(out, recursive = TRUE, showWarnings = FALSE)
 if (!requireNamespace("writexl", quietly = TRUE)) {
   stop("Install the Excel package first: install.packages('writexl')")
@@ -37,19 +37,34 @@ save_result_table <- function(x, file, row.names = TRUE) {
   writexl::write_xlsx(table, file.path(out, "Excel", workbook))
 }
 
-EXTRA_DIAGNOSTICS <- TRUE # Produce both original diagnostic PDFs AND report figures
 set.seed(123)
 alpha <- .05
 B <- 1999L
-vars <- c("Age", "Annual_Income", "Credit_Limit", "Monthly_Spending",
+# Exclude these variables from all analyses, including the data audit.
+# The project variable inventory uses Outstanding_Balance and Monthly_Spending.
+# Also exclude literal alternative names if they occur in the CSV.
+excluded_vars <- c("Outstanding_Balance", "Monthly_Spending",
+                   "Outstanding_Spending", "Monthly_Income")
+
+vars <- c("Age", "Annual_Income", "Credit_Limit",
           "Credit_Utilization", "Credit_Score")
-money <- c("Annual_Income", "Credit_Limit", "Monthly_Spending")
+money <- c("Annual_Income", "Credit_Limit")
 save_csv <- function(x, name) save_result_table(x, file.path(out, "CSV", name), row.names = FALSE)
 d <- read.csv(DATA_FILE, stringsAsFactors = FALSE, check.names = TRUE,
               na.strings = c("", "NA", "N/A"))
-stopifnot(all(vars %in% names(d)), all(vapply(d[vars], is.numeric, logical(1))))
 
-# 1. Audit; do not equate duplicate IDs with erroneous records.
+# Normalize names for matching (underscores, periods, spaces and case).
+name_key <- function(x) gsub("[^a-z0-9]", "", tolower(x))
+excluded_keys <- name_key(excluded_vars)
+d <- d[, !name_key(names(d)) %in% excluded_keys, drop = FALSE]
+vars <- vars[!name_key(vars) %in% excluded_keys]
+money <- intersect(money, vars)
+stopifnot(!any(name_key(names(d)) %in% excluded_keys),
+          all(vars %in% names(d)),
+          all(vapply(d[vars], is.numeric, logical(1))))
+
+# 1. Audit of the reduced dataset; do not equate duplicate IDs with erroneous records.
+# Duplicate records are assessed using the retained columns only.
 audit <- data.frame(Variable = names(d),
   Type = vapply(d, function(x) class(x)[1], character(1)),
   Missing = vapply(d, function(x) sum(is.na(x)), numeric(1)),
@@ -158,37 +173,17 @@ screen <- function(x, label) {
     data.frame(Variables = paste(v, collapse = "; "),
       Proportion_inside_50pct = mean(ds <= qchisq(.5, length(v))))}))
   save_csv(radial, paste0(label, "_Central_50pct_Check.csv"))
-  if (EXTRA_DIAGNOSTICS) {
-    save_figure(paste0(label, "_Diagnostics"), 11, 8.5, function() {
-      par(mfrow = c(2, 4), mar = c(4, 4, 3.5, 1),
-          cex.main = 1, cex.lab = .85, cex.axis = .8)
-      for (v in names(x)) {
-        hist(x[[v]], breaks = "FD", main = v, xlab = "", col = "grey80")
-        qqnorm(x[[v]], main = v, pch = 16, cex = .2); qqline(x[[v]], col = 2)
-      }
-      par(mfrow = c(1, 1))
-      pairs(Z[plot_rows, ], pch = 16, cex = .25,
-            col = ifelse(flags$Flag_99pct[plot_rows], "red", "grey50"))
-      par(mfrow = c(2, 3), mar = c(4, 4, 3.5, 1),
-          cex.main = 1, cex.lab = .85, cex.axis = .8)
-      for (v in sets) {
-        A <- Z[, v, drop = FALSE]
-        ds <- mahalanobis(A, colMeans(A), cov(A))
-        plot(qchisq(ppoints(n, a = .5), length(v)), sort(ds), pch = 16, cex = .2,
-          main = paste(v, collapse = " / "), xlab = "Chi-square quantiles", ylab = "Ordered D-squared")
-        abline(0, 1, col = 2)
-      }
-    }, multipage = TRUE)
-  }
   invisible(list(tests = tests, flags = flags, iqr = iqr_flag, radial = radial))}
-save_figure <- function(name, width, height, draw, multipage = FALSE) {
+save_figure <- function(name, width, height, draw) {
   for (ext in c("pdf", "png")) {
-    suffix <- if (multipage && ext == "png") "_%02d" else ""
-    path <- file.path(out, toupper(ext), paste0(name, suffix, ".", ext))
+    path <- file.path(out, toupper(ext), paste0(name, ".", ext))
     if (ext == "pdf") pdf(path, width = width, height = height,
-                          useDingbats = FALSE, pointsize = 14)
-    else png(path, width = width, height = height, units = "in", res = 300, pointsize = 14)
-    tryCatch(draw(), finally = dev.off())  }}
+                          useDingbats = FALSE, pointsize = 12)
+    else png(path, width = width, height = height, units = "in",
+             res = 300, pointsize = 12)
+    tryCatch(draw(), finally = dev.off())
+  }
+}
 
 original <- screen(X, "Original")
 transformed <- screen(transformed_data, "BoxCox")
@@ -197,56 +192,165 @@ transformed_flags <- transformed$flags
 cat("Results saved in:", out, "\n")
 
 
-# Plots
-
+# Plots: one single-page figure per diagnostic type.
 blue <- "#195D9C"
 red <- "#B83B36"
 scales <- list(Original = original_data, Transformed = transformed_data)
 variables <- names(original_data)
-pages <- split(variables, ceiling(seq_along(variables) / 8))
-normal_quantiles <- qnorm(ppoints(nrow(original_data), a = .5))
+p <- length(variables)
+pretty <- function(v) gsub("_", " ", v, fixed = TRUE)
 
-draw_comparison <- function(page_variables, kind) {
-  par(mfrow = c(4, 4), mar = c(3.5, 4, 3.6, 1),
-      mgp = c(2.3, .7, 0), cex.main = 1, cex.lab = .85, cex.axis = .8)
-  for (scale_name in names(scales)) {
-    for (slot in seq_len(8)) {
-      if (slot > length(page_variables)) {
-        plot.new()
-        next
-      }
-      variable <- page_variables[slot]
-      values <- scales[[scale_name]][[variable]]
-      title <- paste(scale_name, gsub("_", " ", variable), sep = "\n")
-      if (kind == "histograms") {
-        hist(values, breaks = "FD", main = title, xlab = "Value",
-             ylab = "Frequency", col = blue, border = "white")
-      } else {
-        plot(normal_quantiles, sort(values), main = title, pch = 16,
-             cex = .22, col = blue, xlab = "Normal quantile", ylab = "Sample quantile")
-        qqline(values, col = red, lwd = 1.3)
+# Figure 1: all marginal histograms, original left / transformed right.
+draw_histograms <- function() {
+  par(mfrow = c(p, 2), mar = c(3.1, 4, 2.3, 1),
+      oma = c(0, 0, 2.3, 0), mgp = c(2, .65, 0),
+      cex.main = 1.05, cex.lab = .85, cex.axis = .8)
+  for (v in variables) {
+    for (nm in names(scales)) {
+      hist(scales[[nm]][[v]], breaks = "FD", main = pretty(v),
+           xlab = "Value", ylab = "Frequency", col = blue, border = "white")
+    }
+  }
+  mtext("Original data", side = 3, outer = TRUE, at = .25, line = .7, font = 2)
+  mtext("Box-Cox transformed data", side = 3, outer = TRUE, at = .75, line = .7, font = 2)
+}
+
+# Figure 2: all marginal normal Q-Q plots.
+draw_normal_qq <- function() {
+  par(mfrow = c(p, 2), mar = c(3.1, 4, 2.3, 1),
+      oma = c(0, 0, 2.3, 0), mgp = c(2, .65, 0),
+      cex.main = 1.05, cex.lab = .85, cex.axis = .8)
+  for (v in variables) {
+    for (nm in names(scales)) {
+      y <- scales[[nm]][[v]]
+      qqnorm(y, main = pretty(v), pch = 16, cex = .28, col = blue,
+             xlab = "Normal quantile", ylab = "Sample quantile")
+      qqline(y, col = red, lwd = 1.3)
+    }
+  }
+  mtext("Original data", side = 3, outer = TRUE, at = .25, line = .7, font = 2)
+  mtext("Box-Cox transformed data", side = 3, outer = TRUE, at = .75, line = .7, font = 2)
+}
+
+# Figure 3: ALL squared Mahalanobis Q-Q diagnostics from the original code.
+# Put both scales in each panel with the same axes: full vector, first three
+# variables (when p > 3), and all p(p-1)/2 pairs. Avoid duplicating the full
+# vector when p = 2. For p = 5, there are exactly 12 panels.
+sets <- c(list(variables),
+          if (p > 3) list(variables[1:3]) else list(),
+          if (p > 2) combn(variables, 2, simplify = FALSE) else list())
+Z_original <- scale(original_data)
+Z_transformed <- scale(transformed_data)
+mahal_dist <- function(Z, v) {
+  A <- Z[, v, drop = FALSE]
+  sort(mahalanobis(A, colMeans(A), cov(A)))
+}
+mahal_plot_data <- lapply(sets, function(v) {
+  k <- length(v)
+  list(v = v, df = k, q = qchisq(ppoints(nrow(X), a = .5), k),
+       original = mahal_dist(Z_original, v),
+       transformed = mahal_dist(Z_transformed, v))
+})
+draw_mahalanobis_qq <- function() {
+  nc <- min(3, length(sets))
+  nr <- ceiling(length(sets) / nc)
+  par(mfrow = c(nr, nc), mar = c(3.4, 4, 3.2, .8),
+      oma = c(1, 1, 4, .3), mgp = c(2.2, .65, 0),
+      cex.main = .94, cex.lab = .85, cex.axis = .8)
+  for (i in seq_along(mahal_plot_data)) {
+    a <- mahal_plot_data[[i]]
+    title <- if (i == 1) "Full variable vector" else
+      if (length(a$v) == 3) "First three variables" else
+        paste(pretty(a$v), collapse = " / ")
+    plot(a$q, a$original, type = "n", xlim = range(a$q),
+         ylim = range(c(0, a$q, a$original, a$transformed)),
+         main = paste(strwrap(title, width = 38), collapse = "\n"),
+         xlab = paste0("Chi-square quantile (df = ", a$df, ")"),
+         ylab = expression("Ordered " * D^2))
+    abline(0, 1, col = "grey40", lwd = 1.2, lty = 3)
+    lines(a$q, a$original, col = blue, lwd = 1.3)
+    lines(a$q, a$transformed, col = red, lwd = 1.3, lty = 2)
+    if (i == 1) legend("topleft", legend = c("Original", "Transformed", "Reference"),
+                       col = c(blue, red, "grey40"), lty = c(1, 2, 3),
+                       lwd = 1.3, bty = "n", cex = .72)
+  }
+  mtext("Squared Mahalanobis-distance Q-Q diagnostics", side = 3,
+        outer = TRUE, line = 2, font = 2, cex = 1.15)
+  mtext("Original (solid blue)   |   Transformed (dashed red)   |   Reference (dotted grey)",
+        side = 3, outer = TRUE, line = .5, cex = .85)
+}
+
+# Figure 4: combined scatterplot matrices, with the original 99% outlier flags.
+# Build both matrices on one graphics page rather than calling pairs() twice.
+draw_pairs_comparison <- function() {
+  Zs <- list(Z_original[plot_rows, , drop = FALSE],
+             Z_transformed[plot_rows, , drop = FALSE])
+  cols <- list(ifelse(raw_flags$Flag_99pct[plot_rows], red, "grey55"),
+               ifelse(transformed_flags$Flag_99pct[plot_rows], red, "grey55"))
+  # Common standardized limits for each variable, across both scales.
+  lim <- lapply(seq_len(p), function(j) range(c(Zs[[1]][, j], Zs[[2]][, j])))
+  par(mfrow = c(p, 2*p), mar = c(1.5, 1.5, .45, .45),
+      oma = c(2.2, 1.1, 3, 1), mgp = c(1, .25, 0), tcl = -.2,
+      cex.axis = .65)
+  for (i in seq_len(p)) {
+    for (k in seq_along(Zs)) {
+      for (j in seq_len(p)) {
+        A <- Zs[[k]]
+        if (i == j) {
+          plot.new()
+          box()
+          text(.5, .5, paste(strwrap(pretty(variables[j]), width = 13), collapse = "\n"),
+               cex = .85, font = 2)
+        } else {
+          plot(A[, j], A[, i], xlim = lim[[j]], ylim = lim[[i]],
+               axes = FALSE, xlab = "", ylab = "", pch = 16, cex = .22,
+               col = cols[[k]])
+          box()
+          if (i == p) axis(1, cex.axis = .7)
+          if (j == 1) axis(2, las = 1, cex.axis = .7)
+        }
       }
     }
   }
+  mtext("Original data", side = 3, outer = TRUE, at = .25, line = 1, font = 2)
+  mtext("Box-Cox transformed data", side = 3, outer = TRUE, at = .75, line = 1, font = 2)
+  mtext("Red points: observations flagged by the 99% full-vector Mahalanobis cutoff",
+        side = 1, outer = TRUE, line = .7, cex = .85)
 }
 
-for (kind in c("histograms", "normal_qq")) {
-  for (page in seq_along(pages)) {
-    name <- if (length(pages) == 1L) kind else sprintf("%s_%02d", kind, page)
-    save_figure(name, 14, 12, function() draw_comparison(pages[[page]], kind))
+# Figure 5: first and last standardized principal-component score diagnostics.
+# PCA is fitted separately on each scale; these are diagnostic scores only.
+PCs <- lapply(scales, function(A) prcomp(A, center = TRUE, scale. = TRUE)$x)
+draw_pc_qq <- function() {
+  par(mfrow = c(4, 2), mar = c(3.1, 4, 2.2, 1),
+      oma = c(0, 0, 2.3, 0), mgp = c(2, .65, 0),
+      cex.main = 1.05, cex.lab = .85, cex.axis = .8)
+  for (j in c(1, p)) {
+    for (kind in c("Histogram", "Normal Q-Q")) {
+      for (nm in names(PCs)) {
+        y <- PCs[[nm]][, j]
+        title <- paste0("PC", j, ": ", kind)
+        if (kind == "Histogram") {
+          hist(y, breaks = "FD", main = title, xlab = "PC score",
+               ylab = "Frequency", col = blue, border = "white")
+        } else {
+          qqnorm(y, main = title, xlab = "Normal quantile", ylab = "PC score quantile",
+                 pch = 16, cex = .28, col = blue)
+          qqline(y, col = red, lwd = 1.3)
+        }
+      }
+    }
   }
+  mtext("Original data", side = 3, outer = TRUE, at = .25, line = .7, font = 2)
+  mtext("Box-Cox transformed data", side = 3, outer = TRUE, at = .75, line = .7, font = 2)
 }
-save_figure("mahalanobis_qq", 10, 4.2, function() {
-  par(mfrow = c(1, 2), mar = c(4.5, 4.5, 3.5, 1),
-      mgp = c(2.8, .8, 0), cex.main = 1, cex.lab = .85, cex.axis = .8)
-  theoretical <- qchisq(ppoints(nrow(X), a = .5), ncol(X))
-  for (label in c("Original", "Transformed")) {
-    distances <- if (label == "Original") raw_flags$D2 else transformed_flags$D2
-    plot(theoretical, sort(distances), pch = 16, cex = .25, col = blue,
-         main = paste(label, "scale"),
-         xlab = paste0("Chi-square quantile (df = ", ncol(X), ")"),
-         ylab = "Ordered squared Mahalanobis distance")
-    abline(0, 1, col = red, lwd = 1.3)  }})
+
+save_figure("histograms_combined", 8.5, max(6, 2.1*p), draw_histograms)
+save_figure("normal_qq_combined", 8.5, max(6, 2.1*p), draw_normal_qq)
+save_figure("mahalanobis_qq", 12, max(5, 2.8*ceiling(length(sets)/3)+.8), draw_mahalanobis_qq)
+save_figure("scatterplot_matrix_combined", 14, 7.5, draw_pairs_comparison)
+save_figure("pc_diagnostics_combined", 8.5, 9, draw_pc_qq)
+
 # save
 report_table <- function(tab, name, caption, label, digits = 4) {
   save_result_table(tab, file.path(out, "CSV", paste0(name, ".csv")), row.names = FALSE)
@@ -313,11 +417,12 @@ audit_summary <- data.frame(Item = c("Input rows", "Retained rows", "Excluded ro
 save_result_table(audit_summary, file.path(out, "CSV", "Audit_Summary.csv"), row.names = FALSE)
 save_result_table(transformed_flags[order(-transformed_flags$D2), ],
           file.path(out, "CSV", "Transformed_Outliers_Ranked.csv"), row.names = FALSE)
-writeLines(c("All complete observations are used for Q-Q plots and outlier screening. The scatterplot matrix uses up to 2000 rows.",
+writeLines(c("All complete observations are used for Q-Q plots and outlier screening. The scatterplot matrix uses up to 2000 rows. All pairwise, first-three-variable (when applicable), and full-vector Mahalanobis Q-Q plots are combined in one figure. Compact report plots are saved as one figure per diagnostic type; PC scores come from separate standardized PCAs.",
   paste("Normality test sample size:", length(ii)), paste("Normal simulations:", B),
   paste("Minimum Monte Carlo p-value:", 1/(B+1)),
   "Chi-square thresholds are approximate screens.",
   "No outliers or duplicate rows were automatically deleted.",
+  "Excluded variables are removed before the audit; duplicate records use the retained columns.",
   "Box-Cox powers and exclusions are recorded in Variable_Transformations.csv.",
   "Repeat checks for each analysis variable set and within relevant groups."),
   file.path(out, "Text", "Analysis_Notes.txt"))
