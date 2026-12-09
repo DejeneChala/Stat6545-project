@@ -10,7 +10,8 @@
 #          Proportion of explained sample variance (10-37) + redundancy
 #    10.6  Bartlett large-sample LR tests (10-39) and sequential tests (10-41)
 #
-
+#  Base R only (no extra packages needed).
+#  Usage:  Rscript cca_credit_card.R  [path/to/data.csv]  [output_dir]
 ###############################################################################
 
 args     <- commandArgs(trailingOnly = TRUE)
@@ -253,17 +254,38 @@ save_tab(err_summary, "15_error_matrices_summary.csv", row_names = FALSE)
 # 7. LARGE-SAMPLE INFERENCE: BARTLETT LR TESTS (10-39) & SEQUENTIAL (10-41)
 ###############################################################################
 bart <- n - 1 - (p + q + 1) / 2
+# Each step k tests H0: rho*_{k+1} = ... = rho*_p = 0. The squared canonical
+# correlations it tests are shown beside it, to contrast statistical
+# significance with practical size:
+#   rho2_tested          = rho*_{k+1}^2, the largest squared corr. under test
+#   sum_rho2_tested      = sum of the squared canonical correlations under test
+#   min_detectable_rho2  = smallest single rho*^2 that would already be
+#                          rejected at alpha = .01 with this n:
+#                          1 - exp(-chi2_df(.01) / bartlett_multiplier)
 test_tab <- do.call(rbind, lapply(0:(p - 1), function(k) {
-  stat <- -bart * sum(log(1 - rho[(k + 1):p]^2))
-  df   <- (p - k) * (q - k)
+  tested <- (k + 1):p
+  stat   <- -bart * sum(log(1 - rho[tested]^2))
+  df     <- (p - k) * (q - k)
+  crit   <- qchisq(.99, df)
   data.frame(
+    step = k,
     H0 = if (k == 0) "Sigma12 = 0 (all rho* = 0)"
-         else sprintf("only first %d rho* nonzero (rho*_%d..rho*_%d = 0)", k, k + 1, p),
-    wilks_lambda = prod(1 - rho[(k + 1):p]^2),
+         else if (k + 1 == p) sprintf("rho*_%d = 0", p)
+         else sprintf("rho*_%d = ... = rho*_%d = 0", k + 1, p),
+    canonical_corr_tested = rho[k + 1],
+    rho2_tested           = rho[k + 1]^2,
+    # part of the chi-square statistic contributed by rho*_{k+1} alone
+    chisq_from_rho_tested = -bart * log(1 - rho[k + 1]^2),
+    sum_rho2_tested       = sum(rho[tested]^2),
+    wilks_lambda          = prod(1 - rho[tested]^2),
     bartlett_chisq = stat, df = df,
-    crit_05 = qchisq(.95, df), crit_01 = qchisq(.99, df),
+    crit_05 = qchisq(.95, df), crit_01 = crit,
     p_value = pchisq(stat, df, lower.tail = FALSE),
-    decision_01 = ifelse(stat > qchisq(.99, df), "Reject H0", "Do not reject H0"))
+    decision_01 = ifelse(stat > crit, "Reject H0", "Do not reject H0"),
+    min_detectable_rho2 = 1 - exp(-crit / bart),
+    # smallest n at which the same canonical correlations would still be
+    # rejected at alpha = .01 (the statistic grows linearly in n)
+    min_n_to_reject = ceiling(crit / (stat / bart) + 1 + (p + q + 1) / 2))
 }))
 save_tab(test_tab, "16_bartlett_sequential_tests.csv", digits = 6, row_names = FALSE)
 
@@ -276,7 +298,7 @@ fitA  <- cca_fit(Z1[half, ],  Z2[half, ])
 fitB  <- cca_fit(Z1[!half, ], Z2[!half, ])
 loadA <- t(fitA$A %*% fitA$R11); loadB <- t(fitB$A %*% fitB$R11)
 # loading_similarity = Tucker congruence of the U-loadings in half 1 vs half 2
-# (1 = identical pattern;
+# (1 = identical pattern; not from Chapter 10)
 split_tab <- data.frame(
   pair = paste0("(U", 1:p, ", V", 1:p, ")"),
   canonical_corr_full_sample = rho,
@@ -288,6 +310,7 @@ save_tab(split_tab, "17_split_half_validation.csv", row_names = FALSE)
 
 # (b) outlier sensitivity: rerun the CCA without customers whose squared
 #     generalized distance exceeds the chi-square(p+q) 99th percentile
+#     (distance screen as in Johnson & Wichern Ch. 4, Sections 4.6-4.7)
 d2   <- mahalanobis(Z, colMeans(Z), cov(Z))
 keep <- d2 <= qchisq(0.99, df = p + q)
 fit_out  <- cca_fit(Z1[keep, ], Z2[keep, ])
@@ -304,16 +327,17 @@ save_tab(sens_tab, "18_outlier_sensitivity.csv", row_names = FALSE)
 pal <- c("#2B6CB0", "#C05621", "#2F855A", "#6B46C1")
 
 # 9b. scatterplots of canonical variate pairs (random 5000 points)
-
+#     publication style: square panels, common axis range, panel letters,
+#     r in each panel; saved as PDF (vector, for LaTeX/Word) and 300-dpi PNG
 draw_scatter <- function() {
-  par(mfrow = c(1, p), mar = c(4.2, 4.2, 2.2, 0.8), oma = c(0, 0, 0, 0),
-      mgp = c(2.4, 0.6, 0), tcl = -0.3, las = 1, family = "sans",
-      cex.axis = 0.85, cex.lab = 0.95, pty = "s")
+  par(mfrow = c(1, p), mar = c(3.4, 3.4, 1.8, 0.6), oma = c(0, 0, 0, 0),
+      mgp = c(2.1, 0.5, 0), tcl = -0.25, las = 1, family = "sans",
+      cex.axis = 0.75, cex.lab = 0.85, pty = "s")
   for (k in 1:p) {
     lim <- extendrange(c(U[idx, k], V[idx, k]), f = 0.03)   # same range on x and y
     plot(U[idx, k], V[idx, k], type = "n", xlim = lim, ylim = lim, axes = FALSE,
-         xlab = bquote("Financial-capacity variate " * hat(U)[.(k)]),
-         ylab = bquote("Spending-behavior variate " * hat(V)[.(k)]))
+         xlab = bquote("Financial " * hat(U)[.(k)]),
+         ylab = bquote("Spending " * hat(V)[.(k)]))
     abline(h = 0, v = 0, col = "grey88", lwd = 0.8)
     points(U[idx, k], V[idx, k], pch = 16, cex = 0.3, col = rgb(0.15, 0.30, 0.55, 0.30))
     fit <- coef(lm(V[, k] ~ U[, k]))                         # fitted line, clipped
@@ -328,14 +352,15 @@ draw_scatter <- function() {
   }
 }
 png(file.path(plot_dir, "01_canonical_variate_scatterplots.png"),
-    width = 9, height = 3.3, units = "in", res = 300)
+    width = 6.5, height = 2.55, units = "in", res = 300)
 draw_scatter(); invisible(dev.off())
 pdf(file.path(plot_dir, "01_canonical_variate_scatterplots.pdf"),
-    width = 9, height = 3.3, useDingbats = FALSE)
+    width = 6.5, height = 2.55, useDingbats = FALSE)
 draw_scatter(); invisible(dev.off())
 
 # 9c. structure loadings (own-set correlations) for each pair
-
+#     publication style: panel letters, plain variable names, values on bars;
+#     saved as PDF (vector) and 300-dpi PNG
 pretty_name <- function(x) {
   map <- c(Annual_Income = "Annual income", Credit_Limit = "Credit limit",
            Credit_Score = "Credit score", Online_Shopping_Spending = "Online shopping",
